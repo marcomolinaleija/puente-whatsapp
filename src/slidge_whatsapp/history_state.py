@@ -2,6 +2,11 @@
 
 The client must never present WhatsApp history as new, but it must keep the
 phone's real unread state. Both travel as structured XML, never as bodies.
+
+CAN read sync v1: a 1:1 chat read on another WhatsApp device reaches XMPP as a
+carbon displayed marker, which only online resources receive and the archive
+does not keep. The same read is also sent as an offline-deliverable bodyless
+message, so a client that was closed still learns it on its next login.
 """
 from __future__ import annotations
 
@@ -16,6 +21,9 @@ HINTS = "urn:xmpp:hints"
 UNREAD_SUMMARY_KIND = 100  # ReceiptCANUnreadSummary in event.go
 UNREAD_PREFIX = "can-unread:1:"
 MAX_UNREAD = 100_000
+READ_NAMESPACE = "urn:can:whatsapp:read:0"
+MAX_READ_IDS = 10
+MAX_READ_ID_CHARS = 256
 log = logging.getLogger(__name__)
 
 
@@ -64,7 +72,51 @@ def send_unread_summary(session, chat_jid: str, count: int, marked: bool, group:
     msg.send()
 
 
-def install(session_class) -> None:
+def is_own_direct_read(receipt, read_kind) -> bool:
+    """A read made by the user on another device, in a 1:1 chat."""
+    chat = getattr(receipt, "Chat", None)
+    actor = getattr(receipt, "Actor", None)
+    return bool(
+        read_kind is not None
+        and getattr(receipt, "Kind", None) == read_kind
+        and getattr(actor, "IsMe", False)
+        and chat is not None
+        and getattr(chat, "JID", "")
+        and not getattr(chat, "IsGroup", False)
+    )
+
+
+def send_own_read(session, chat_jid: str, marker_id: str):
+    """Bodyless, from the component bare JID; offline-deliverable, never archived."""
+    xmpp = session.xmpp
+    msg = xmpp.make_message(mto=session.user_jid.bare, mfrom=xmpp.boundjid.bare,
+                            mtype="normal")
+    msg.xml.append(ET.Element(f"{{{READ_NAMESPACE}}}read", {"chat": chat_jid, "id": marker_id}))
+    msg.xml.append(ET.Element(f"{{{HINTS}}}no-permanent-store"))
+    msg.send()
+
+
+async def forward_own_read(session, receipt) -> None:
+    from slidge.contact.roster import ContactIsUser
+
+    try:
+        contact = await session.contacts.by_legacy_id(receipt.Chat.JID)
+    except ContactIsUser:
+        return
+    chat_jid = str(contact.jid.bare)
+    try:
+        legacy_ids = [str(item) for item in receipt.MessageIDs if item]
+    except TypeError:
+        return
+    for legacy_id in legacy_ids[-MAX_READ_IDS:]:
+        # The same XMPP id the carbon displayed marker uses for this message.
+        xmpp_ids = contact._legacy_to_xmpp(legacy_id)
+        marker_id = str(xmpp_ids[-1]) if xmpp_ids else legacy_id
+        if marker_id and len(marker_id) <= MAX_READ_ID_CHARS:
+            send_own_read(session, chat_jid, marker_id)
+
+
+def install(session_class, read_kind=None) -> None:
     if getattr(session_class, "_can_history_installed", False):
         return
     session_class._can_history_installed = True
@@ -85,7 +137,13 @@ def install(session_class) -> None:
         if summary is None:
             if getattr(receipt, "Kind", None) == UNREAD_SUMMARY_KIND:
                 return  # A malformed summary is never a read or delivery receipt.
-            return await original_receipt(self, receipt)
+            result = await original_receipt(self, receipt)
+            if is_own_direct_read(receipt, read_kind):
+                try:
+                    await forward_own_read(self, receipt)
+                except Exception:
+                    log.debug("own read not forwarded", exc_info=True)
+            return result
         try:
             chat_jid = await chat_jid_for(self, receipt.Chat)
         except Exception:

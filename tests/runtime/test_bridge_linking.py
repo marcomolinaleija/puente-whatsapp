@@ -831,6 +831,69 @@ class HistoryContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[-1], ("receipt", 2))
         self.assertEqual(sum(1 for s in seen if isinstance(s, tuple)), 1)
 
+    async def test_own_direct_read_is_also_sent_offline_deliverable(self):
+        import xml.etree.ElementTree as ET
+
+        from slidge_whatsapp import history_state
+        from slixmpp import JID, Message
+
+        READ = 7
+        seen = []
+
+        class Session:
+            async def on_wa_message(self, message):
+                pass
+
+            async def on_wa_receipt(self, receipt):
+                seen.append(receipt.Kind)
+
+        history_state.install(Session, READ)
+        session = Session()
+        contact = SimpleNamespace(jid=JID("15550001111@whatsapp.example.invalid"),
+                                  _legacy_to_xmpp=lambda legacy: [f"xmpp-{legacy}"])
+        session.contacts = SimpleNamespace(by_legacy_id=AsyncMock(return_value=contact))
+        session.user_jid = JID("fixture@example.invalid/res")
+        session.xmpp = SimpleNamespace(
+            boundjid=JID("whatsapp.example.invalid"),
+            make_message=lambda **kw: Message(),
+        )
+
+        def receipt(kind=READ, me=True, group=False, ids=("m1",), jid="1555@s.whatsapp.net"):
+            return SimpleNamespace(Kind=kind, MessageIDs=list(ids),
+                                   Actor=SimpleNamespace(IsMe=me),
+                                   Chat=SimpleNamespace(JID=jid, IsGroup=group))
+
+        payloads = []
+        with patch.object(history_state, "send_own_read",
+                          side_effect=lambda *a: payloads.append(a[1:])):
+            await session.on_wa_receipt(receipt())
+            # Contacts' reads, groups (synced through XEP-0490) and deliveries are not own reads.
+            await session.on_wa_receipt(receipt(me=False))
+            await session.on_wa_receipt(receipt(group=True))
+            await session.on_wa_receipt(receipt(kind=1))
+            await session.on_wa_receipt(receipt(ids=[f"m{i}" for i in range(15)]))
+        self.assertEqual(seen, [READ, READ, READ, 1, READ])  # The original always runs.
+        self.assertEqual(payloads[0], ("15550001111@whatsapp.example.invalid", "xmpp-m1"))
+        self.assertEqual(len(payloads), 1 + history_state.MAX_READ_IDS)
+        self.assertEqual(payloads[-1][1], "xmpp-m14")
+
+        # A failure while forwarding never breaks the original receipt handling.
+        session.contacts.by_legacy_id = AsyncMock(side_effect=RuntimeError("fixture"))
+        await session.on_wa_receipt(receipt())
+        self.assertEqual(seen[-1], READ)
+
+        message = Message()
+        session.xmpp.make_message = lambda **kw: message
+        message.send = Mock()
+        history_state.send_own_read(session, "c@whatsapp.example.invalid", "xmpp-m1")
+        node = message.xml.find(f"{{{history_state.READ_NAMESPACE}}}read")
+        self.assertEqual(node.attrib, {"chat": "c@whatsapp.example.invalid", "id": "xmpp-m1"})
+        self.assertEqual(message["body"], "")
+        self.assertIsNotNone(message.xml.find("{urn:xmpp:hints}no-permanent-store"))
+        self.assertIsNone(message.xml.find("{urn:xmpp:hints}no-store"))  # Offline must keep it.
+        message.send.assert_called_once_with()
+        self.assertTrue(ET.tostring(message.xml))
+
     async def test_individual_chats_do_not_wait_for_the_group_list(self):
         from slidge.core.session import BaseSession
         from slidge_whatsapp.readiness import event_requires_groups, stanza_requires_groups

@@ -1234,4 +1234,4 @@ _install_inbound(Session, whatsapp)
 
 # CAN history v1: history marker and the phone's unread summary.
 from .history_state import install as _install_history
-_install_history(Session)
+_install_history(Session, whatsapp.ReceiptRead)

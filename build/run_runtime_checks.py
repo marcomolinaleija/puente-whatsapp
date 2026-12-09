@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parent
 
 def main() -> None:
     reports = {}
-    required = {"TestCANWhatsAppWebBaseline", "TestCANInviteLinkIsOnlyMessageData"}
+    required = {"TestCANWhatsAppWebBaseline", "TestCANInviteLinkIsOnlyMessageData",
+                "TestCANMessageShapeReportsUnknownTopLevelWrapper",
+                "TestCANSoundStickerUnwrapsWrapperAndFindsAudio"}
     for name in ("go.jsonl", "race.jsonl", "sticker-go.jsonl", "status-race.jsonl"):
         rows = [json.loads(line) for line in (ROOT / name).read_text().splitlines()]
         assert not any(row.get("Action") == "fail" for row in rows), name

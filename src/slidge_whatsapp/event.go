@@ -452,6 +452,14 @@ func setPollUpdateMessage(message *Message, update *waE2E.PollUpdateMessage, vot
 // NewMessageEvent returns event data meant for [Session.propagateEvent] for the primive message
 // event given. Unknown or invalid messages will return an [EventUnknown] event with nil data.
 func newMessageEvent(ctx context.Context, client *whatsmeow.Client, evt *events.Message) (EventKind, *EventPayload) {
+	// CAN sound stickers v1: present the wrapped sticker as a regular one. The event is copied so
+	// other handlers of the same event keep the original message.
+	if inner, ok := canUnwrapAudioSticker(evt.Message); ok {
+		unwrapped := *evt
+		unwrapped.Message = inner
+		evt = &unwrapped
+	}
+
 	// Set basic data for message, to be potentially amended depending on the concrete version of
 	// the underlying message.
 	var message = Message{
@@ -800,6 +808,9 @@ func getMessageAttachments(ctx context.Context, client *whatsmeow.Client, messag
 		if strings.HasPrefix(a.Caption, stickerCaptionMarker) &&
 			strings.TrimSpace(strings.TrimPrefix(a.Caption, stickerCaptionMarker)) == "" {
 			a.Caption = stickerCaptionMarker + lottieStickerAccessibilityCaption(data)
+		}
+		if sticker, ok := msg.(*waE2E.StickerMessage); ok {
+			a = canAttachStickerAudio(ctx, client, sticker, a)
 		}
 
 		// Set filename from SHA256 checksum and MIME type, if none is already set.

@@ -152,6 +152,7 @@ func (s *Session) canQueueMessage(ctx context.Context,client *whatsmeow.Client,e
         } else {
             kind,payload=newMessageEvent(ctx,client,evt)
         }
+        if line:=canMessageShapeLine(evt,kind,time.Now()); line!="" { client.Log.Infof("%s",line) }
         if ctx.Err()==nil && client==s.currentClient() {
             if kind==EventCall && payload!=nil { s.canObserveCall(payload) }
             s.canDeliverInbound(kind,payload)

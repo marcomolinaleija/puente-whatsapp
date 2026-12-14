@@ -22,10 +22,15 @@ import (
 )
 
 const (
-	canWASAScanDelay   = 45 * time.Second
 	canWASAScanTimeout = 90 * time.Second
 	canWASAMaxPatches  = 64
 )
+
+// canWASAScanDelays separates the attempts: WhatsApp may answer 5xx to every app
+// state request for a while, and a single attempt left Muse unusable until restart.
+var canWASAScanDelays = []time.Duration{
+	45 * time.Second, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour,
+}
 
 var canWASAScanned sync.Map // *whatsmeow.Client -> true
 
@@ -155,22 +160,40 @@ func (canReadOnlyAppState) DeleteAppStateMutationMACs(context.Context, string, [
 	return nil
 }
 
+// canRetryWASAScan runs scan on the pending collections, after each delay, until
+// none is left, needed reports false or the delays run out.
+func canRetryWASAScan(ctx context.Context, delays []time.Duration, pending []appstate.WAPatchName, needed func() bool, scan func(int, []appstate.WAPatchName) []appstate.WAPatchName) {
+	for i, delay := range delays {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return
+		}
+		if len(pending) == 0 || !needed() {
+			return
+		}
+		pending = scan(i+1, pending)
+	}
+}
+
 // canScanWASA reads app state collections without dispatching events and
-// stores any WASA root secrets. It runs once per client and only when the
-// regular sync did not already provide Muse's root.
+// stores any WASA root secrets. It runs once per client and only while the
+// regular sync has not provided Muse's root; failed collections are retried.
 func (s *Session) canScanWASA(client *whatsmeow.Client) {
-	select {
-	case <-time.After(canWASAScanDelay):
-	case <-s.ctx.Done():
-		return
+	needed := func() bool {
+		return s.currentClient() == client && client.Store != nil && client.Store.ID != nil &&
+			client.CANWASARootSecretID(whatsmeow.CANMuseJID) == ""
 	}
-	if s.currentClient() != client || client.Store == nil || client.Store.ID == nil {
-		return
-	}
-	if client.CANWASARootSecretID(whatsmeow.CANMuseJID) != "" {
-		client.Log.Debugf("CAN_WASA scan skipped reason=root_known")
-		return
-	}
+	canRetryWASAScan(s.ctx, canWASAScanDelays, canWASACollections, needed, func(attempt int, pending []appstate.WAPatchName) []appstate.WAPatchName {
+		failed, found := s.canScanWASACollections(client, pending)
+		client.Log.Infof("CAN_WASA scan attempt=%d collections=%d failed=%d found=%d root_known=%t",
+			attempt, len(pending), len(failed), found, client.CANWASARootSecretID(whatsmeow.CANMuseJID) != "")
+		return failed
+	})
+}
+
+// canScanWASACollections returns the collections it could not read and the roots found.
+func (s *Session) canScanWASACollections(client *whatsmeow.Client, pending []appstate.WAPatchName) ([]appstate.WAPatchName, int) {
 	ctx, cancel := context.WithTimeout(s.ctx, canWASAScanTimeout)
 	defer cancel()
 	device := *client.Store
@@ -178,19 +201,22 @@ func (s *Session) canScanWASA(client *whatsmeow.Client) {
 	proc := appstate.NewProcessor(&device, client.Log.Sub("CANWASA"))
 	internals := client.DangerousInternals()
 	found := 0
-	for _, name := range canWASACollections {
+	var failed []appstate.WAPatchName
+	for _, name := range pending {
 		state := appstate.HashState{}
 		wantSnapshot := true
 		for page := 0; page < canWASAMaxPatches; page++ {
 			list, err := internals.FetchAppStatePatches(ctx, name, state.Version, wantSnapshot)
 			if err != nil {
 				client.Log.Warnf("CAN_WASA scan fetch failed collection=%s error=%q", name, canShortError(err))
+				failed = append(failed, name)
 				break
 			}
 			wantSnapshot = false
 			mutations, next, err := proc.DecodePatches(ctx, list, state, false)
 			if err != nil {
 				client.Log.Warnf("CAN_WASA scan decode failed collection=%s error=%q", name, canShortError(err))
+				failed = append(failed, name)
 				break
 			}
 			for _, mutation := range mutations {
@@ -205,5 +231,5 @@ func (s *Session) canScanWASA(client *whatsmeow.Client) {
 			}
 		}
 	}
-	client.Log.Debugf("CAN_WASA scan complete collections=%d found=%d", len(canWASACollections), found)
+	return failed, found
 }

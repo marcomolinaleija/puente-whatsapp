@@ -8,6 +8,10 @@
 - Entrega los mensajes que un asistente envía por iniciativa propia, como los programados
   de Muse. Llegan completos (`full`) y sin mensaje de destino, y se descartaban por
   confundirse con una corrección.
+- Reintenta la lectura del secreto raíz de Muse cuando WhatsApp responde con errores al
+  arrancar. Antes se intentaba una sola vez y Muse quedaba sin clave hasta otro reinicio.
+- Registra si cada mensaje de un asistente llega al dispositivo y si se reenvía o se
+  descarta, sólo con etapas y estructura, nunca texto ni identificadores.
 
 ## v42 — 26 de noviembre de 2026
 

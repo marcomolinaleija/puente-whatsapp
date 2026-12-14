@@ -3,6 +3,7 @@
 MPL-2.0 upstream code, Tulir Asokan, whatsmeow ecc39170bc14 (2026-11-13):
 - "full" bot edits carry edit_target_id like "inner"/"last".
 - When decrypting with the edit target fails, retry with the message's own ID.
+CAN addition: trace the arrival of assistant stanzas (whatsmeow_can_bot_trace.go).
 Every anchor must match exactly once; an unknown source fails the build.
 """
 from __future__ import annotations
@@ -37,6 +38,9 @@ TARGET_NEW = (
     " || info.MsgBotInfo.EditType == types.EditTypeFull) && info.MsgBotInfo.EditTargetID != \"\" {\n"
 )
 
+TRACE_OLD = "\tif !info.SenderAlt.IsEmpty() {\n\t\tcli.StoreLIDPNMapping(ctx, info.SenderAlt, info.Sender)\n"
+TRACE_NEW = "\tcli.canTraceBotStanza(info, node)\n" + TRACE_OLD
+
 
 def replace_once(source: str, old: str, new: str, name: str) -> str:
     if source.count(old) != 1:
@@ -52,6 +56,7 @@ def apply(root: Path) -> None:
     message_src = replace_once(message_src, PARSE_OLD, PARSE_NEW, "parse bot info")
     message_src = replace_once(message_src, TARGET_OLD, TARGET_NEW, "decrypt target")
     message_src = replace_once(message_src, DECRYPT_OLD, DECRYPT_NEW, "decrypt fallback")
+    message_src = replace_once(message_src, TRACE_OLD, TRACE_NEW, "bot stanza trace")
     types_path.write_text(types_src)
     message_path.write_text(message_src)
     print("Applied pinned Whatsmeow bot-message backport ecc39170bc14")

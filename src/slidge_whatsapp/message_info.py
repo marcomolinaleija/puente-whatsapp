@@ -1,7 +1,7 @@
-"""Private, persistent group-message receipts; deployed inside slidge_whatsapp.
+"""Private, persistent message receipts; deployed inside slidge_whatsapp.
 
 No message bodies or credentials are stored. SQLite work uses one dedicated worker.
-All IQs are scoped to the requesting registered session and its existing room.
+All IQs are scoped to the requesting registered session and its existing room or contact.
 """
 
 from __future__ import annotations
@@ -162,32 +162,39 @@ async def outgoing_sent(recipient, message, snapshot: tuple[bool, list[dict]]) -
 async def record_receipt(session, receipt, participant=None) -> None:
     from .generated import whatsapp
 
-    if not receipt.Chat.IsGroup or receipt.Actor.IsMe:
+    # Own receipts only synchronize reads between devices; they never confirm a delivery.
+    if receipt.Actor.IsMe or (not receipt.Chat.IsGroup and participant is None):
         return
     field = {whatsapp.ReceiptDelivered: "delivered-at", whatsapp.ReceiptRead: "read-at"}.get(
         receipt.Kind
     )
     if field is None or not 0 < receipt.Timestamp <= 253402300799:
         return
-    row = {
-        "jid": str(receipt.Actor.JID),
-        "lid": str(receipt.Actor.LID),
-        "name": str(participant.nickname) if participant is not None else "",
-        field: int(receipt.Timestamp),
-    }
+    if receipt.Chat.IsGroup:
+        chat = str(receipt.Chat.JID)
+        row = {
+            "jid": str(receipt.Actor.JID),
+            "lid": str(receipt.Actor.LID),
+            "name": str(participant.nickname) if participant is not None else "",
+        }
+    else:
+        # The canonical contact ID, not a phone alias, so one chat keeps exactly one row.
+        chat = str(participant.legacy_id)
+        row = {"jid": chat, "lid": "", "name": ""}
+    row[field] = int(receipt.Timestamp)
     try:
         for message_id in receipt.MessageIDs:
             await store(session).run(
                 store(session).update,
                 str(session.user_jid.bare),
-                str(receipt.Chat.JID),
+                chat,
                 str(message_id),
                 False,
                 False,
                 [row],
             )
     except Exception:
-        log.warning("Unable to save group receipt; normal marker processing continues")
+        log.warning("Unable to save message receipt; normal marker processing continues")
 
 
 async def ingest_message(session, message) -> None:
@@ -265,6 +272,35 @@ def resolve_owned_message(session, room, candidates: list[str]) -> str | None:
     return None
 
 
+def resolve_direct_message(session, contact, candidates: list[str]) -> str | None:
+    """Translate XMPP IDs to native ones within this contact only."""
+    with session.xmpp.store.session() as orm:
+        for candidate in candidates:
+            native = session.xmpp.store.id_map.get_legacy(
+                orm, contact.stored.id, candidate, False
+            )
+            if native:
+                return str(native)
+    return None
+
+
+async def direct_info(session, contact, candidates: list[str]) -> tuple[str, dict]:
+    """Read one contact's receipts; only own messages can have any, so rows prove ownership."""
+    from slixmpp.exceptions import XMPPError
+
+    account, chat = str(session.user_jid.bare), str(contact.legacy_id)
+    for candidate in candidates:
+        data = await store(session).run(store(session).get, account, chat, candidate)
+        if data:
+            return candidate, data
+    native = await store(session).run(resolve_direct_message, session, contact, candidates)
+    if native is None:
+        raise XMPPError("item-not-found")
+    data = await store(session).run(store(session).get, account, chat, native)
+    # A known message without receipts is a valid, empty answer, and stores nothing.
+    return native, data or {"complete": False, "rows": []}
+
+
 async def handle_info(gateway, iq) -> None:
     from slixmpp.exceptions import XMPPError
 
@@ -277,7 +313,8 @@ async def handle_info(gateway, iq) -> None:
         if iq["to"].resource:
             raise XMPPError("bad-request")
         room = session.bookmarks.by_jid_only_if_exists(iq["to"])
-        if room is None:
+        contact = session.contacts.by_jid_only_if_exists(iq["to"]) if room is None else None
+        if room is None and contact is None:
             raise XMPPError("item-not-found")
         node = iq.xml.find(f"{{{NAMESPACE}}}info")
         if node is None:
@@ -286,6 +323,13 @@ async def handle_info(gateway, iq) -> None:
         reference = node.get("reference", "")
         if not requested or len(requested) > 512 or len(reference) > 512:
             raise XMPPError("bad-request")
+        if room is None:
+            candidates = list(dict.fromkeys(x for x in (requested, reference) if x))
+            native, data = await direct_info(session, contact, candidates)
+            reply = iq.reply()
+            reply.append(info_xml(requested, native, data))
+            reply.send()
+            return
         account, group = str(session.user_jid.bare), str(room.legacy_id)
         native = None
         data = None
@@ -312,7 +356,7 @@ async def handle_info(gateway, iq) -> None:
     except XMPPError as exc:
         raise exc
     except Exception:
-        log.exception("Group message info query failed")
+        log.exception("Message info query failed")
         raise XMPPError("internal-server-error") from None
 
 
@@ -331,7 +375,7 @@ def install(gateway) -> None:
 
     gateway.register_handler(
         CoroutineCallback(
-            "CAN group message info",
+            "CAN message info",
             MatchXPath(f"{{{gateway.default_ns}}}iq/{{{NAMESPACE}}}info"),
             on_info,
         )

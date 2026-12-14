@@ -6,7 +6,8 @@ import asyncio
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
+from xml.etree import ElementTree as ET
 
 from slidge_whatsapp.generated import whatsapp
 from slidge_whatsapp.message_info import (
@@ -107,6 +108,68 @@ async def main() -> None:
             assert exc.condition == "forbidden"
         else:
             raise AssertionError("Unregistered account accessed receipts")
+
+        # Individual chats: real receipt handler, canonical contact, id map and scoped IQ.
+        peer, native_id = "15552222222@s.whatsapp.net", "fixture-native"
+        direct = SimpleNamespace(
+            legacy_id=peer,
+            nickname="Fixture Gamma",
+            stored=SimpleNamespace(id=7),
+            received=Mock(),
+            displayed=Mock(),
+        )
+        session._Session__get_contact_or_participant = AsyncMock(return_value=(direct, None))
+        receipt = SimpleNamespace(
+            Chat=SimpleNamespace(JID="1555alias@s.whatsapp.net", IsGroup=False),
+            Actor=SimpleNamespace(IsMe=False, JID="1555alias@s.whatsapp.net", LID="400@lid"),
+            Kind=whatsapp.ReceiptDelivered,
+            Timestamp=3000,
+            MessageIDs=[native_id],
+        )
+        await Session.on_wa_receipt(session, receipt)
+        receipt.Kind, receipt.Timestamp = whatsapp.ReceiptRead, 4000
+        await Session.on_wa_receipt(session, receipt)
+        receipt.Actor.IsMe, receipt.Timestamp = True, 1
+        await Session.on_wa_receipt(session, receipt)
+        saved = await db.run(db.get, account, peer, native_id)
+        assert len(saved["rows"]) == 1
+        row = saved["rows"][0]
+        assert (row["delivered-at"], row["read-at"]) == (3000, 4000)
+
+        def get_legacy(orm, foreign_key, xmpp_id, group, origin=False):
+            assert foreign_key == 7 and group is False
+            return {"fixture-origin": native_id, "fixture-unread": "other"}.get(xmpp_id)
+
+        session.xmpp.store = SimpleNamespace(
+            session=MagicMock(), id_map=SimpleNamespace(get_legacy=get_legacy)
+        )
+        session.bookmarks = SimpleNamespace(by_jid_only_if_exists=lambda jid: None)
+        session.contacts = SimpleNamespace(
+            by_jid_only_if_exists=lambda jid: direct if jid.node == "+15552222222" else None
+        )
+
+        async def ask(message, to="+15552222222@bridge.example.test"):
+            query = Iq(stream=stream)
+            query["from"], query["to"], query["type"] = account + "/fixture", to, "get"
+            query.append(ET.Element(f"{{{NAMESPACE}}}info", {"id": message}))
+            stream.send.reset_mock()
+            await handle_info(gateway, query)
+            return str(stream.send.call_args.args[0])
+
+        for requested in ("fixture-origin", native_id):
+            answer = await ask(requested)
+            assert 'delivered-at="3000"' in answer and 'read-at="4000"' in answer
+            assert f'legacy-id="{native_id}"' in answer
+        assert "participant" not in await ask("fixture-unread")
+        assert await db.run(db.get, account, peer, "other") is None
+        for args in (("unknown",), ("fixture-origin", "+15553333333@bridge.example.test")):
+            try:
+                await ask(*args)
+            except XMPPError as exc:
+                assert exc.condition == "item-not-found"
+            else:
+                raise AssertionError("Unknown message or contact returned receipts")
+
         db.executor.shutdown(wait=True)
         reopened = InfoStore(Path(directory) / "info.sqlite3")
         assert reopened.get(account, group, message_id) == data
@@ -124,8 +187,6 @@ async def main() -> None:
         handler = gateway.register_handler.call_args.args[0]
         iq = Iq()
         iq.xml.tag = "{jabber:component:accept}iq"
-        from xml.etree import ElementTree as ET
-
         iq.append(ET.Element(f"{{{NAMESPACE}}}info"))
         assert handler.match(iq)
         gateway._can_message_info_store.executor.shutdown(wait=True)

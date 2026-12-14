@@ -1,5 +1,11 @@
 # Publicaciones del puente
 
+## Sin publicar
+
+- Guarda la hora de entrega y lectura que WhatsApp informa en chats individuales y la
+  sirve con el IQ `urn:can:whatsapp:message-info:0` dirigido al contacto. Sólo alcanza
+  los acuses recibidos desde la actualización.
+
 ## v42 — 26 de noviembre de 2026
 
 Imagen `ghcr.io/marcomolinaleija/cliente-xmpp-bridge:v42`, plataforma `linux/amd64`.

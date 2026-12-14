@@ -5,6 +5,9 @@
 - Guarda la hora de entrega y lectura que WhatsApp informa en chats individuales y la
   sirve con el IQ `urn:can:whatsapp:message-info:0` dirigido al contacto. Sólo alcanza
   los acuses recibidos desde la actualización.
+- Entrega los mensajes que un asistente envía por iniciativa propia, como los programados
+  de Muse. Llegan completos (`full`) y sin mensaje de destino, y se descartaban por
+  confundirse con una corrección.
 
 ## v42 — 26 de noviembre de 2026
 

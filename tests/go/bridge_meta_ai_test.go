@@ -306,3 +306,53 @@ func TestCANMetaAIRichTextIsBounded(t *testing.T) {
 		t.Fatalf("expected bounded rich text, got %d bytes", len(got))
 	}
 }
+
+func TestCANMetaAIUnpromptedFullMessageIsDelivered(t *testing.T) {
+	client := canMetaAITestClient()
+	rich := func(text string) *waE2E.Message {
+		return &waE2E.Message{RichResponseMessage: &waE2E.AIRichResponseMessage{
+			UnifiedResponse: &waAICommon.AIRichResponseUnifiedResponse{Data: []byte(
+				`{"response_id":"ficticio","sections":[{"view_model":{"__typename":"GenAISingleLayoutViewModel",` +
+					`"primitive":{"__typename":"GenAIMarkdownTextUXPrimitive","text":"` + text + `"}}}]}`)},
+		}}
+	}
+	send := func(id, target string, stage types.BotEditType, msg *waE2E.Message) (EventKind, *EventPayload) {
+		evt := canMetaAIBotEvent(stage, target, msg)
+		evt.Info.ID = id
+		evt.Info.Sender, evt.Info.Chat = whatsmeow.CANMuseJID, whatsmeow.CANMuseJID
+		return newMessageEvent(context.Background(), client, evt)
+	}
+
+	// Scheduled messages arrive complete, as "full" without an edit target.
+	kind, payload := send("BOTPROACTIVE1", "", types.EditTypeFull, rich("Aviso programado"))
+	if kind != EventMessage || payload.Message.Kind != MessagePlain || payload.Message.ID != "BOTPROACTIVE1" ||
+		payload.Message.Body != "Aviso programado" || payload.Message.Actor.IsMe {
+		t.Fatalf("unprompted message must be delivered as new, got %v %+v", kind, payload)
+	}
+	// A later correction of it edits the same message.
+	kind, payload = send("BOTPROACTIVE2", "BOTPROACTIVE1", types.EditTypeFull, rich("Aviso corregido"))
+	if kind != EventMessage || payload.Message.Kind != MessageEdit || payload.Message.ReferenceID != "BOTPROACTIVE1" {
+		t.Fatalf("targeted full must stay a correction, got %v %+v", kind, payload)
+	}
+	// Plain text works too, and nothing readable still produces no empty row.
+	kind, payload = send("BOTPROACTIVE3", "", types.EditTypeFull, &waE2E.Message{Conversation: proto.String("Aviso simple")})
+	if kind != EventMessage || payload.Message.Kind != MessagePlain || payload.Message.Body != "Aviso simple" {
+		t.Fatalf("plain unprompted message must be delivered, got %v %+v", kind, payload)
+	}
+	if kind, _ = send("BOTPROACTIVE4", "", types.EditTypeFull, &waE2E.Message{RichResponseMessage: &waE2E.AIRichResponseMessage{}}); kind != EventUnknown {
+		t.Fatalf("empty full message must be dropped")
+	}
+	// Internal synchronization events use the same stage and stay hidden.
+	sync := &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{
+		AiMetadataOperation: &waAICommon.AIMetadataOperation{HatchMetadataSync: &waAICommon.HatchMetadataSync{
+			Data: []byte(`{"payload":{"event":"ficticio","payload":{"activity_text":"interno"}},"type":"event"}`),
+		}},
+	}}
+	if kind, _ = send("BOTPROACTIVE5", "", types.EditTypeFull, sync); kind != EventUnknown {
+		t.Fatalf("internal events must not reach the chat")
+	}
+	// "last" always needs its target.
+	if kind, _ = send("BOTPROACTIVE6", "", types.EditTypeLast, rich("Final huérfano")); kind != EventUnknown {
+		t.Fatalf("last without target must be dropped")
+	}
+}

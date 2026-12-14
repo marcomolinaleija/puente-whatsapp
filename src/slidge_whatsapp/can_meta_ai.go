@@ -464,12 +464,15 @@ func canBotMessageEvent(client *whatsmeow.Client, evt *events.Message, message *
 	if target == "" && edit != nil && edit.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT {
 		target = edit.GetKey().GetID()
 	}
+	isEdit := edit != nil && edit.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT
+	// A "full" message without a target is not a correction: it is how assistants
+	// send a new, complete message on their own (e.g. Muse's scheduled messages).
+	isNewFull := stage == types.EditTypeFull && target == "" && !isEdit
 	switch {
 	case stage == types.EditTypeInner:
 		// Partial updates would flood readers; "last"/"full" carry the full answer.
 		return evt, EventUnknown, nil, true
-	case stage == types.EditTypeLast || stage == types.EditTypeFull ||
-		(edit != nil && edit.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT):
+	case stage == types.EditTypeLast || (stage == types.EditTypeFull && !isNewFull) || isEdit:
 		// Never forward an empty correction: it would erase the visible answer.
 		if text == "" || target == "" {
 			return evt, EventUnknown, nil, true
@@ -490,6 +493,9 @@ func canBotMessageEvent(client *whatsmeow.Client, evt *events.Message, message *
 	if rich != nil && text == "" && message.Body == "" {
 		// A rich answer without readable text yet; a later stage will carry it.
 		return evt, EventUnknown, nil, true
+	}
+	if isNewFull && text != "" {
+		message.Body = text // no later stage will add its links and suggestions
 	}
 	canBotAnswers.add(message.ID)
 	if inner != evt.Message {

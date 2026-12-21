@@ -831,6 +831,66 @@ class HistoryContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen[-1], ("receipt", 2))
         self.assertEqual(sum(1 for s in seen if isinstance(s, tuple)), 1)
 
+    async def test_reactions_carry_the_whatsapp_date(self):
+        from datetime import UTC, datetime, timedelta
+
+        from slidge.core.mixins.message_text import TextMessageMixin
+        from slidge_whatsapp.session import Session
+        from slixmpp import JID, Message
+        from slixmpp.plugins.xep_0203.stanza import Delay
+        from slixmpp.plugins.xep_0334.stanza import Store
+        from slixmpp.xmlstream import register_stanza_plugin
+
+        register_stanza_plugin(Message, Delay)
+        register_stanza_plugin(Message, Store)
+        old = int(datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC).timestamp())
+        recent = int((datetime.now(UTC) - timedelta(seconds=5)).timestamp())
+
+        class Actor(TextMessageMixin):
+            jid = JID("15550001111@whatsapp.example.invalid")
+            mtype = "chat"
+            is_participant = False
+            USE_STANZA_ID = _can_send_carbon = False
+            session = SimpleNamespace(user=SimpleNamespace(preferences={}))
+
+            def __init__(self, strip):
+                self.STRIP_SHORT_DELAY = strip
+                self.sent = []
+                self.xmpp = SimpleNamespace(
+                    Message=Message, boundjid=JID("whatsapp.example.invalid"),
+                    plugin={"xep_0444": SimpleNamespace(set_reactions=Mock())})
+
+            def _legacy_to_xmpp(self, legacy_id):
+                return [legacy_id]
+
+            def _send(self, stanza, **kwargs):
+                self.sent.append((stanza, kwargs))
+
+        def reaction(stamp, body="x", me=False):
+            return SimpleNamespace(ID="target", Body=body, Timestamp=stamp,
+                                   Actor=SimpleNamespace(IsMe=me))
+
+        async def deliver(message, strip=False):
+            actor = Actor(strip)
+            await Session.on_wa_msg_reaction(object.__new__(Session), message, actor, None)
+            (stanza, kwargs), = actor.sent
+            self.assertNotIn("when", kwargs)
+            self.assertEqual(kwargs["carbon"], message.Actor.IsMe)
+            delay = stanza.xml.find("{urn:xmpp:delay}delay")
+            return None if delay is None else datetime.fromisoformat(
+                delay.get("stamp").replace("Z", "+00:00"))
+
+        expected = datetime.fromtimestamp(old, tz=UTC)
+        for strip in (False, True):
+            self.assertEqual(await deliver(reaction(old), strip), expected)
+            # A removal and an own reaction are dated too.
+            self.assertEqual(await deliver(reaction(old, body="", me=True), strip), expected)
+            # Without a WhatsApp date none is invented.
+            self.assertIsNone(await deliver(reaction(0), strip))
+        # Live: rooms keep the exact date, 1:1 chats omit short delays as for messages.
+        self.assertEqual(await deliver(reaction(recent)), datetime.fromtimestamp(recent, tz=UTC))
+        self.assertIsNone(await deliver(reaction(recent), strip=True))
+
     async def test_own_direct_read_is_also_sent_offline_deliverable(self):
         import xml.etree.ElementTree as ET
 

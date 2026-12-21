@@ -67,7 +67,8 @@ func TestCANNumberChangeHistoricalReactionsDoNotLoseParent(t *testing.T) {
 			FromMe: proto.Bool(true), ID: proto.String("fixture-parent")},
 		Message: &waE2E.Message{Conversation: proto.String("parent survives")},
 		Reactions: []*waWeb.Reaction{
-			{Key: &waCommon.MessageKey{FromMe: proto.Bool(true)}, Text: proto.String("👍")},
+			{Key: &waCommon.MessageKey{FromMe: proto.Bool(true)}, Text: proto.String("👍"),
+				SenderTimestampMS: proto.Int64(1767323045678)},
 			{Key: &waCommon.MessageKey{}, Text: proto.String("👎")},
 			{Key: &waCommon.MessageKey{Participant: proto.String("1111@lid")}, Text: proto.String("👍")},
 		},
@@ -77,5 +78,8 @@ func TestCANNumberChangeHistoricalReactionsDoNotLoseParent(t *testing.T) {
 	reactions := payload.Message.Reactions
 	if len(reactions) != 2 || !reactions[0].Actor.IsMe || reactions[1].Actor.LID != "1111@lid" {
 		t.Fatalf("reaction attribution failed: %+v", reactions)
+	}
+	if reactions[0].Timestamp != 1767323045 || reactions[1].Timestamp != 0 {
+		t.Fatalf("reaction date lost or invented: %+v", reactions)
 	}
 }

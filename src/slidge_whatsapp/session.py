@@ -829,7 +829,12 @@ class Session(BaseSession[Contact]):
         self, message: whatsapp.Message, actor: Contact | Participant, _muc: MUC | None
     ) -> None:
         emojis = [message.Body] if message.Body else []
-        actor.react(legacy_msg_id=message.ID, emojis=emojis, carbon=message.Actor.IsMe)
+        actor.react(
+            legacy_msg_id=message.ID,
+            emojis=emojis,
+            when=self.__get_timestamp(message),
+            carbon=message.Actor.IsMe,
+        )
 
     @delivery_scope
     async def on_wa_msg_poll(

@@ -2,6 +2,11 @@
 
 ## Sin publicar
 
+- Las reacciones llevan la fecha real de WhatsApp (XEP-0203), en vivo y del historial,
+  como ya hacían los mensajes. Antes el cliente las fechaba al recibirlas y, tras volver
+  a vincular, las antiguas parecían nuevas.
+- Recibe los stickers con sonido de WhatsApp.
+- Las lecturas hechas en el teléfono llegan aunque el cliente esté cerrado.
 - Guarda la hora de entrega y lectura que WhatsApp informa en chats individuales y la
   sirve con el IQ `urn:can:whatsapp:message-info:0` dirigido al contacto. Sólo alcanza
   los acuses recibidos desde la actualización.

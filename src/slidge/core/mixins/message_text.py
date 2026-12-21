@@ -187,6 +187,7 @@ class TextMessageMixin(MessageMaker):
         legacy_msg_id: str,
         emojis: Iterable[str] = (),
         thread: str | None = None,
+        when: datetime | None = None,
         **kwargs: object,
     ) -> None:
         """
@@ -195,6 +196,7 @@ class TextMessageMixin(MessageMaker):
         :param legacy_msg_id: The message which the reaction refers to.
         :param emojis: An iterable of emojis used as reactions
         :param thread:
+        :param when: When the reaction was made, for a delay tag (:xep:`0203`)
         """
         xmpp_id = kwargs.pop("xmpp_id", None)
         emojis = set(remove_emoji_variation_selector_16(e) for e in emojis)
@@ -205,7 +207,10 @@ class TextMessageMixin(MessageMaker):
             xmpp_ids = self._legacy_to_xmpp(legacy_msg_id)
         for xmpp_id in xmpp_ids:
             msg = self._make_message(
-                hints={"store"}, carbon=bool(kwargs.get("carbon")), thread=thread
+                hints={"store"},
+                carbon=bool(kwargs.get("carbon")),
+                thread=thread,
+                when=when,
             )
             self.xmpp.plugin["xep_0444"].set_reactions(
                 msg, to_id=xmpp_id, reactions=emojis

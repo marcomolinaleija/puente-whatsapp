@@ -1,6 +1,10 @@
 # Publicaciones del puente
 
-## Sin publicar
+## v43 — 21 de diciembre de 2026
+
+Imagen `ghcr.io/marcomolinaleija/cliente-xmpp-bridge:v43`, plataforma `linux/amd64`.
+Digest: `sha256:7c898702fe53c64617091932f5987c56b94d1dcda3eb7893ab58becaa44497ea`.
+Código construido: [b2e457d](https://github.com/marcomolinaleija/puente-whatsapp/commit/b2e457d71fb775ba5cbebe9a7a0cbce852d2f70f).
 
 - Las reacciones llevan la fecha real de WhatsApp (XEP-0203), en vivo y del historial,
   como ya hacían los mensajes. Antes el cliente las fechaba al recibirlas y, tras volver
@@ -17,6 +21,12 @@
   arrancar. Antes se intentaba una sola vez y Muse quedaba sin clave hasta otro reinicio.
 - Registra si cada mensaje de un asistente llega al dispositivo y si se reenvía o se
   descarta, sólo con etapas y estructura, nunca texto ni identificadores.
+
+El target `release` aprobó Go y Go/race (241 pruebas cada uno), las 24 comprobaciones del
+runtime y el probe de entrada. Se desplegó en `rayoscompany` antes de publicarse (`healthy`,
+sin reinicios) y se subió sin reconstruir; no existía una etiqueta `v43`. El manifiesto
+anónimo por digest apunta a la configuración `sha256:92f495ec…`. La fecha de las reacciones
+se comprobó con datos ficticios; su validación con un teléfono real queda para prueba humana.
 
 ## v42 — 26 de noviembre de 2026
 

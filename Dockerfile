@@ -79,7 +79,7 @@ FROM runtime AS release
 COPY --from=runtime-tests /tmp/runtime-result.json /usr/share/can-bridge/verification.json
 COPY --from=inbound-probe-tests /tmp/inbound-result.json /usr/share/can-bridge/inbound-verification.json
 ARG VCS_REF=uncommitted
-LABEL org.opencontainers.image.source="https://github.com/marcomolinaleija/puente-whatsapp" \
+LABEL org.opencontainers.image.source="https://github.com/can-apps/puente-whatsapp" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.version="43" \
       org.can.whatsapp.web-version="2.3000.1052556849"
